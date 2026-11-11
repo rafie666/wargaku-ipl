@@ -1,173 +1,126 @@
-import React, { useState } from 'react';
-import { Users, UserCheck, Shield, Wallet, Check, Building2, Sliders } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { ROLES_DATA } from '../data/rolesData';
+import { ArrowRight, Sparkles, ChevronDown, Check } from 'lucide-react';
 
-const ROLES_DATA = [
-  {
-    id: 'warga',
-    title: 'Warga & Penghuni',
-    icon: Users,
-    tagline: 'Praktis, Mandiri, & Selalu Terinformasi',
-    summary: 'Warga komplek tidak perlu lagi menunggu didatangi penagih atau bingung mencari kuitansi fisik yang hilang.',
-    points: [
-      'Cek tagihan IPL bulanan kapan saja langsung dari ponsel.',
-      'Bayar instan via QRIS dan Transfer Bank dengan auto-verifikasi mutasi Moota.',
-      'Unduh e-kuitansi sah resmi bernomor seri unik sebagai bukti pembayaran permanen.',
-      'Kartu Identitas Digital Penghuni lengkap dengan nama perumahan, blok, & nomor unit.',
-      'Akses tombol darurat terhubung langsung ke pos keamanan komplek 24 jam.',
-    ],
-    highlight: 'Warga dapat melihat ringkasan kas lingkungan secara transparan demi akuntabilitas bersama.'
-  },
-  {
-    id: 'rt-rw',
-    title: 'Ketua RT & RW',
-    icon: UserCheck,
-    tagline: 'Administrasi Rapi, Pantauan Wilayah Satu Dasbor',
-    summary: 'Pengurus komplek, klaster, dan RT/RW memiliki dasbor khusus untuk memantau status iuran per blok dan validasi warga.',
-    points: [
-      'Peta Warga interaktif untuk pantau status iuran (Lunas vs Tunggakan) per blok rumah.',
-      'Sistem Approval pendaftaran warga baru & penyewa sebelum masuk ke database.',
-      'Verifikasi dan terbitkan surat pengantar atau izin lingkungan secara digital.',
-      'Kirim broadcast pengumuman resmi (kerja bakti, jadwal sampah, rapat) instan ke ponsel warga.',
-      'Dual Mode: Pengurus yang juga penghuni dapat berganti peran hanya dengan 1 sentuhan.',
-    ],
-    highlight: 'Data warga komplek aman, tersinkronisasi offline-first, dan siap diakses kapan saja.'
-  },
-  {
-    id: 'bendahara',
-    title: 'Bendahara Komplek',
-    icon: Wallet,
-    tagline: 'Audit Finansial Akurat, Rekonsiliasi Otomatis',
-    summary: 'Beban pencatatan pembukuan ratusan rumah berkurang drastis berkat rekonsiliasi mutasi otomatis.',
-    points: [
-      'Auto-matching mutasi bank via Moota tanpa perlu cek rekening koran manual.',
-      'Buku kas otomatis bertambah saat pembayaran iuran terverifikasi.',
-      'Kategorisasi pos pemasukan dan pos pengeluaran lingkungan teratur.',
-      'Rekapitulasi laporan kas bulanan dengan format angka tabular rapi dan siap cetak.',
-      'Audit log aktivitas keuangan lengkap untuk mencegah selisih pembukuan.',
-    ],
-    highlight: 'Tidak ada lagi stres pembukuan akhir bulan atau selisih nominal kas lingkungan.'
-  },
-  {
-    id: 'admin-komplek',
-    title: 'Admin Komplek & Multi-Tenant',
-    icon: Building2,
-    tagline: 'Tata Kelola Komplek Otonom & Fleksibel',
-    summary: 'Setiap perumahan atau cluster memiliki kendali penuh atas konfigurasi dan struktur wilayahnya.',
-    points: [
-      'Setup master komplek, struktur RT/RW, dan daftar unit hunian mandiri.',
-      'Atur pos iuran custom (keamanan, kebersihan, sosial, dana cadangan perbaikan fasum).',
-      'Kelola rekening bank resmi komplek dan integrasi payment gateway.',
-      'Fitur reset data komplek terisolasi tanpa mempengaruhi komplek/perumahan lain.',
-      'Manajemen peran pengurus dan hak akses struktural secara terpusat.',
-    ],
-    highlight: 'Sistem multi-tenant menjamin privasi dan kemandirian penuh setiap kawasan perumahan.'
-  },
-  {
-    id: 'satpam',
-    title: 'Keamanan & Satpam',
-    icon: Shield,
-    tagline: 'Keamanan Lingkungan Siap Siaga',
-    summary: 'Mendukung operasional pos jaga keamanan komplek dengan transparansi jadwal dan respon darurat cepat.',
-    points: [
-      'Jadwal shift piket ronda dan satpam terpampang transparan di aplikasi.',
-      'Notifikasi alarm darurat real-time saat warga menekan tombol bantuan darurat.',
-      'Verifikasi identitas tamu atau pekerja renovasi berdasarkan nomor blok & rumah.',
-      'Daftar kontak darurat terpusat (pos satpam, kepolisian, damkar, ambulans).',
-    ],
-    highlight: 'Penghuni komplek tenang karena tim keamanan selalu tersambung secara digital 24 jam.'
-  }
-];
+export default function RoleTabs({ onOpenRolesDetail }) {
+  const [selectedRole, setSelectedRole] = useState(ROLES_DATA[0].id);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef(null);
 
-export default function RoleTabs() {
-  const [activeRole, setActiveRole] = useState('warga');
-  const currentRole = ROLES_DATA.find((r) => r.id === activeRole) || ROLES_DATA[0];
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const currentRole = ROLES_DATA.find((r) => r.id === selectedRole) || ROLES_DATA[0];
   const CurrentIcon = currentRole.icon;
 
   return (
-    <section id="peran" className="py-16 sm:py-20 bg-white relative">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <section id="peran" className="py-10 sm:py-20 bg-white relative">
+      <div className="max-w-4xl mx-auto px-3 sm:px-6 lg:px-8">
         
-        {/* Header */}
-        <div className="text-center max-w-3xl mx-auto space-y-3 sm:space-y-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-50 border border-brand-200/80 text-brand-800 text-xs font-bold uppercase tracking-wider">
+        {/* Header - Simple & Concise */}
+        <div className="text-center space-y-1.5 sm:space-y-3 mb-6 sm:mb-8">
+          <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200/80 text-brand-800 text-[10px] sm:text-xs font-bold uppercase tracking-wider">
             Ekosistem Terintegrasi
           </div>
-          <h2 className="text-2xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
-            Satu Aplikasi, Seluruh Kebutuhan Lingkungan Terhubung
+          <h2 className="text-lg sm:text-2xl md:text-4xl font-extrabold text-slate-900 tracking-tight">
+            5 Peran Lingkungan Terhubung
           </h2>
-          <p className="text-sm sm:text-base text-slate-600">
-            GLOSINDO IPL menyatukan seluruh elemen warga, pengurus klaster, ketua RT/RW, bendahara, admin komplek, dan pos keamanan dalam satu ekosistem multi-komplek yang harmonis.
+          <p className="text-xs sm:text-sm text-slate-600">
+            Pilih peran melalui menu dropdown di bawah untuk melihat ringkasan tugas:
           </p>
         </div>
 
-        {/* Tab Buttons - Mobile horizontally scrollable with touch momentum */}
-        <div className="mt-10 sm:mt-12 flex overflow-x-auto pb-2 sm:pb-0 sm:flex-wrap sm:justify-center gap-2 p-1.5 bg-slate-100/90 rounded-2xl max-w-4xl mx-auto border border-slate-200 scrollbar-none">
-          {ROLES_DATA.map((role) => {
-            const Icon = role.icon;
-            const isSelected = activeRole === role.id;
-            return (
-              <button
-                key={role.id}
-                onClick={() => setActiveRole(role.id)}
-                className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm whitespace-nowrap transition-all shrink-0 ${
-                  isSelected
-                    ? 'bg-brand-800 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                }`}
-              >
-                <Icon className={`w-4 h-4 ${isSelected ? 'text-cyanAccent-300' : 'text-slate-500'}`} />
-                <span>{role.title}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Tab Content Box */}
-        <div className="mt-8 sm:mt-10 max-w-4xl mx-auto bg-gradient-to-br from-slate-50 to-white rounded-2xl sm:rounded-3xl p-6 sm:p-10 border border-slate-200 shadow-soft">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-6 border-b border-slate-200">
-            <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-brand-50 border border-brand-200 flex items-center justify-center text-brand-700 shrink-0">
-                <CurrentIcon className="w-6 h-6" />
+        {/* Role Selection Dropdown on Landing Page */}
+        <div className="relative max-w-md mx-auto mb-6" ref={dropdownRef}>
+          <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 text-left">
+            Pilih Peran:
+          </label>
+          <button
+            onClick={() => setDropdownOpen(!dropdownOpen)}
+            className="w-full bg-white hover:bg-slate-50 border-2 border-brand-300 hover:border-brand-500 rounded-xl sm:rounded-2xl p-3 sm:p-3.5 flex items-center justify-between shadow-soft transition-all text-left group"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-brand-50 border border-brand-200 flex items-center justify-center text-brand-700 shrink-0">
+                <CurrentIcon className="w-4 h-4 sm:w-5 sm:h-5" />
               </div>
               <div>
-                <h3 className="text-xl sm:text-2xl font-black text-slate-900">
+                <div className="text-xs sm:text-base font-bold text-slate-900 group-hover:text-brand-700 transition-colors">
                   {currentRole.title}
-                </h3>
-                <p className="text-xs sm:text-sm text-brand-700 font-semibold mt-0.5">
+                </div>
+                <div className="text-[10px] sm:text-xs text-slate-500 font-medium truncate max-w-[210px] sm:max-w-xs">
                   {currentRole.tagline}
-                </p>
+                </div>
               </div>
             </div>
-            <div className="text-xs bg-brand-50 text-brand-800 px-3 py-1 rounded-full font-bold border border-brand-200 self-start sm:self-auto">
-              Peran Terverifikasi
+            <ChevronDown className={`w-5 h-5 text-slate-400 group-hover:text-brand-600 transition-transform duration-200 shrink-0 ${dropdownOpen ? 'rotate-180' : ''}`} />
+          </button>
+
+          {/* Dropdown Options */}
+          {dropdownOpen && (
+            <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl sm:rounded-2xl border border-slate-200 shadow-2xl p-1.5 z-30 animate-in fade-in zoom-in-95 duration-150">
+              {ROLES_DATA.map((role) => {
+                const Icon = role.icon;
+                const isSelected = selectedRole === role.id;
+                return (
+                  <button
+                    key={role.id}
+                    onClick={() => {
+                      setSelectedRole(role.id);
+                      setDropdownOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between p-2.5 sm:p-3 rounded-lg sm:rounded-xl text-left transition-colors ${
+                      isSelected ? 'bg-brand-50 text-brand-900 font-bold' : 'hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border shrink-0 ${
+                        isSelected ? 'bg-brand-700 text-white border-brand-700' : 'bg-slate-100 text-slate-600 border-slate-200'
+                      }`}>
+                        <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs sm:text-sm font-bold leading-tight">{role.title}</div>
+                        <div className="text-[10px] text-slate-500 font-normal truncate max-w-[200px] sm:max-w-xs">{role.tagline}</div>
+                      </div>
+                    </div>
+                    {isSelected && <Check className="w-4 h-4 text-brand-600 shrink-0" />}
+                  </button>
+                );
+              })}
             </div>
+          )}
+        </div>
+
+        {/* Selected Role Mini Preview Card */}
+        <div className="bg-slate-50 rounded-2xl p-4 sm:p-6 border border-slate-200/80 shadow-xs max-w-md mx-auto text-left">
+          <div className="flex items-center justify-between mb-2 pb-2 border-b border-slate-200/60">
+            <div className="flex items-center gap-2">
+              <CurrentIcon className="w-4 h-4 text-brand-700" />
+              <span className="text-xs sm:text-sm font-bold text-slate-900">{currentRole.title}</span>
+            </div>
+            <span className="text-[9px] sm:text-[10px] font-bold text-brand-800 bg-brand-50 px-2 py-0.5 rounded-full border border-brand-200">
+              Peran Terpilih
+            </span>
           </div>
 
-          <p className="mt-6 text-sm sm:text-base text-slate-700 leading-relaxed font-normal">
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mb-4">
             {currentRole.summary}
           </p>
 
-          {/* Points list */}
-          <div className="mt-6 grid grid-cols-1 gap-3">
-            {currentRole.points.map((pt, idx) => (
-              <div key={idx} className="flex items-start gap-3 p-3 rounded-xl bg-white border border-slate-200/80 shadow-xs">
-                <div className="w-5 h-5 rounded-full bg-blue-50 text-brand-600 flex items-center justify-center shrink-0 mt-0.5 border border-blue-200">
-                  <Check className="w-3.5 h-3.5 text-brand-700 stroke-[3]" />
-                </div>
-                <span className="text-xs sm:text-sm text-slate-700 leading-snug">
-                  {pt}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          {/* Bottom Highlight */}
-          <div className="mt-8 p-4 rounded-2xl bg-brand-950 text-white flex items-center gap-3 border border-brand-800/80">
-            <div className="w-2 h-2 rounded-full bg-cyanAccent-400 shrink-0" />
-            <p className="text-xs sm:text-sm text-slate-200 font-medium leading-relaxed">
-              {currentRole.highlight}
-            </p>
-          </div>
+          <button
+            onClick={() => onOpenRolesDetail(selectedRole)}
+            className="w-full bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98]"
+          >
+            <span>Buka Halaman Detail {currentRole.shortTitle}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
 
       </div>

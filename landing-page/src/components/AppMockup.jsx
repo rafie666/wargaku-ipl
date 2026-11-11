@@ -24,29 +24,29 @@ export default function AppMockup() {
   const [activeTab, setActiveTab] = useState('home');
 
   return (
-    <div className="relative mx-auto w-full max-w-[310px] sm:max-w-[350px] select-none">
+    <div className="relative mx-auto w-full max-w-[265px] sm:max-w-[350px] select-none">
       {/* Ambient subtle glow behind phone */}
-      <div className="absolute -inset-3 bg-gradient-to-r from-brand-600/20 via-cyanAccent-500/20 to-brand-800/20 rounded-[44px] blur-2xl opacity-70 pointer-events-none -z-10" />
+      <div className="absolute -inset-2 sm:-inset-3 bg-gradient-to-r from-brand-600/20 via-cyanAccent-500/20 to-brand-800/20 rounded-[36px] sm:rounded-[44px] blur-xl sm:blur-2xl opacity-70 pointer-events-none -z-10" />
 
       {/* Phone Outer Shell */}
-      <div className="bg-slate-900 p-2.5 sm:p-3 rounded-[40px] sm:rounded-[44px] shadow-2xl border-4 border-slate-700/60 ring-1 ring-slate-800">
+      <div className="bg-slate-900 p-2 sm:p-3 rounded-[34px] sm:rounded-[44px] shadow-2xl border-2 sm:border-4 border-slate-700/60 ring-1 ring-slate-800">
         {/* Dynamic Notch / Screen Container */}
-        <div className="relative bg-slate-950 rounded-[30px] sm:rounded-[34px] overflow-hidden border border-slate-800">
+        <div className="relative bg-slate-950 rounded-[26px] sm:rounded-[34px] overflow-hidden border border-slate-800">
           
           {/* Top Status Bar */}
-          <div className="bg-slate-950 px-5 pt-3 pb-2 flex items-center justify-between text-white text-[11px] font-medium tracking-tight">
+          <div className="bg-slate-950 px-3.5 sm:px-5 pt-2 sm:pt-3 pb-1.5 sm:pb-2 flex items-center justify-between text-white text-[10px] sm:text-[11px] font-medium tracking-tight">
             <span>09:12 WIB</span>
-            <div className="w-16 h-3.5 bg-black rounded-full flex items-center justify-center">
+            <div className="w-12 sm:w-16 h-3 sm:h-3.5 bg-black rounded-full flex items-center justify-center">
               <div className="w-1.5 h-1.5 rounded-full bg-brand-400" />
             </div>
-            <div className="flex items-center gap-1.5">
-              <Wifi className="w-3.5 h-3.5 text-slate-300" />
-              <Battery className="w-3.5 h-3.5 text-slate-300" />
+            <div className="flex items-center gap-1 sm:gap-1.5">
+              <Wifi className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-300" />
+              <Battery className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-300" />
             </div>
           </div>
 
           {/* Screen Content Container */}
-          <div className="bg-slate-50 text-slate-800 min-h-[540px] sm:min-h-[570px] flex flex-col justify-between">
+          <div className="bg-slate-50 text-slate-800 min-h-[460px] sm:min-h-[570px] flex flex-col justify-between text-xs">
             
             {/* Header Profil & Rumah */}
             <div className="bg-gradient-to-b from-brand-950 via-brand-900 to-brand-850 text-white p-3.5 sm:p-4 pb-5 rounded-b-[22px] shadow-sm">
