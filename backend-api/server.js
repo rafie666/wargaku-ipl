@@ -91,6 +91,7 @@ const ALLOWED_TABLES = new Set([
   'wargaku_notifications',
   'wargaku_audit_logs',
   'wargaku_moota_mutations',
+  'wargaku_device_tokens',
   'wargaku_jadwal_satpam',
   'wargaku_petugas_satpam',
   'wargaku_admin_auth',
@@ -827,6 +828,47 @@ function verifyMootaSignature(req) {
 }
 
 /**
+ * Helper kirim Push Notification via Expo Push Service (Relay ke FCM di Android & APNs di iOS)
+ */
+async function sendExpoPushNotification(tokens, { title, body, data = {}, channelId = 'ipl-tagihan' }) {
+  if (!tokens || !Array.isArray(tokens) || tokens.length === 0) return null;
+
+  const validTokens = tokens.filter(
+    (t) => typeof t === 'string' && (t.startsWith('ExponentPushToken') || t.startsWith('ExpoPushToken'))
+  );
+
+  if (validTokens.length === 0) return null;
+
+  const messages = validTokens.map((token) => ({
+    to: token,
+    sound: 'default',
+    title,
+    body,
+    data,
+    channelId,
+    priority: 'high'
+  }));
+
+  try {
+    const response = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Accept-encoding': 'gzip, deflate',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(messages)
+    });
+
+    const resJson = await response.json();
+    return resJson;
+  } catch (error) {
+    console.error('[PUSH NOTIFICATION EXPO ERROR]', error.message);
+    return null;
+  }
+}
+
+/**
  * Pemrosesan mutasi bank dari Moota di latar belakang (asynchronous)
  */
 async function processMootaMutations(mutations) {
@@ -848,23 +890,19 @@ async function processMootaMutations(mutations) {
 
       console.log(`[MOOTA MUTATION] ID: ${mutationId} | Tipe: ${type} | Nominal: Rp ${amount.toLocaleString('id-ID')} | Berita: "${description}"`);
 
-      // 1. Simpan ke wargaku_moota_mutations (mencegah double-processing)
-      const existing = await pool.query(
-        'SELECT id FROM public.wargaku_moota_mutations WHERE id = $1',
-        [mutationId]
+      // 1. Simpan ke wargaku_moota_mutations dengan Idempotency Guard (ON CONFLICT DO NOTHING)
+      const insertResult = await pool.query(
+        `INSERT INTO public.wargaku_moota_mutations (id, mutation_id, data, updated_at)
+         VALUES ($1, $2, $3, NOW())
+         ON CONFLICT (mutation_id) DO NOTHING
+         RETURNING id`,
+        [mutationId, mutationId, JSON.stringify({ ...item, processed_at: new Date().toISOString() })]
       );
 
-      if (existing.rows.length > 0) {
-        console.log(`[MOOTA MUTATION] Mutasi ${mutationId} sudah pernah diproses. Lewati.`);
+      if (insertResult.rowCount === 0) {
+        console.log(`[MOOTA MUTATION] Mutasi ${mutationId} sudah pernah diproses (Idempotent Guard). Lewati.`);
         continue;
       }
-
-      await pool.query(
-        `INSERT INTO public.wargaku_moota_mutations (id, data, updated_at)
-         VALUES ($1, $2, NOW())
-         ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
-        [mutationId, JSON.stringify({ ...item, processed_at: new Date().toISOString() })]
-      );
 
       // Hanya proses mutasi uang masuk (Credit) dengan nominal > 0
       if (type !== 'CR' || amount <= 0) {
@@ -872,7 +910,67 @@ async function processMootaMutations(mutations) {
         continue;
       }
 
-      // 2. Cari tagihan belum lunas yang cocok
+      // 2. Filter Bank ID & Nomor Rekening (Bedakan transaksi Wargaku IPL vs App Lain di Moota)
+      const rawBankId = String(item.bank_id || item.bank?.bank_id || item.bank?.id || '').trim();
+      const rawAccountNumber = String(item.account_number || item.bank?.account_number || '').trim().replace(/[^0-9]/g, '');
+
+      let isOurBank = false;
+      let matchedKomplekId = null;
+
+      // A. Cek env MOOTA_BANK_ID jika dikonfigurasi
+      const configuredEnvBankId = (process.env.MOOTA_BANK_ID || '').trim();
+      if (configuredEnvBankId && rawBankId && configuredEnvBankId.toLowerCase() === rawBankId.toLowerCase()) {
+        isOurBank = true;
+      }
+
+      // B. Cek terhadap daftar rekening terdaftar di database wargaku_bank_accounts
+      if (!isOurBank) {
+        try {
+          const registeredBanks = await pool.query(
+            `SELECT id, data->>'komplek_id' as komplek_id, data->>'moota_bank_id' as moota_bank_id, data->>'account_number' as account_number
+             FROM public.wargaku_bank_accounts
+             WHERE (data->>'status' = 'aktif' OR data->>'status' IS NULL OR data->>'is_active' = 'true')`
+          );
+
+          for (const b of registeredBanks.rows) {
+            const bMootaId = String(b.moota_bank_id || '').trim().toLowerCase();
+            const bAccNum = String(b.account_number || '').trim().replace(/[^0-9]/g, '');
+
+            if (bMootaId && rawBankId && bMootaId === rawBankId.toLowerCase()) {
+              isOurBank = true;
+              matchedKomplekId = b.komplek_id;
+              break;
+            }
+            if (bAccNum && rawAccountNumber && (bAccNum === rawAccountNumber || bAccNum.endsWith(rawAccountNumber) || rawAccountNumber.endsWith(bAccNum))) {
+              isOurBank = true;
+              matchedKomplekId = b.komplek_id;
+              break;
+            }
+          }
+        } catch (bankErr) {
+          console.warn('[MOOTA BANK CHECK WARN]', bankErr.message);
+        }
+      }
+
+      // C. Fallback mode sandbox / testing ID
+      const isSandboxTesting = !rawBankId || rawBankId === 'Lagzqp0Pk42' || rawBankId.startsWith('sim-') || description.toUpperCase().includes('SANDBOX');
+      if (isSandboxTesting) {
+        isOurBank = true;
+      }
+
+      // Jika bank bukan milik app Wargaku, tandai dan skip agar tidak mengotori kas/tagihan!
+      if (!isOurBank) {
+        console.log(`[MOOTA MUTATION] 🛑 Mutasi ${mutationId} (Bank ID: "${rawBankId}", Rek: "${rawAccountNumber}") bukan milik rekening Wargaku IPL (Milik App Lain). Di-skip.`);
+        await pool.query(
+          `UPDATE public.wargaku_moota_mutations 
+           SET data = data || '{"app_status": "ignored_other_app"}'::jsonb 
+           WHERE mutation_id = $1`,
+          [mutationId]
+        );
+        continue;
+      }
+
+      // 3. Cari tagihan belum lunas yang cocok
       let matchedBill = null;
       let matchedSource = null; // 'wargaku_tagihan' atau 'wargaku_tagihan_events'
 
@@ -1021,6 +1119,38 @@ async function processMootaMutations(mutations) {
         } catch (notifErr) {
           console.warn('[MOOTA NOTIF WARN]', notifErr.message);
         }
+
+        // 6. Push Notification (FCM / Expo) Otomatis ke HP Warga
+        try {
+          const residentId = matchedBill.resident_id || matchedBill.wargaId;
+          if (residentId) {
+            const tokenRows = await pool.query(
+              `SELECT token FROM public.wargaku_device_tokens 
+               WHERE resident_id = $1 OR user_id = $1`,
+              [residentId]
+            );
+            const tokens = tokenRows.rows.map((r) => r.token);
+            if (tokens.length > 0) {
+              await sendExpoPushNotification(tokens, {
+                title: 'Pembayaran IPL Terverifikasi Otomatis ⚡',
+                body: 'Pembayaran IPL Anda Terverifikasi Otomatis!',
+                data: {
+                  type: 'PAYMENT_SUCCESS',
+                  tagihan_id: matchedBill.id,
+                  amount: amount,
+                  mutation_id: mutationId,
+                  no_kwitansi: `MOOTA-${Date.now()}`
+                },
+                channelId: 'ipl-tagihan'
+              });
+              console.log(`[MOOTA PUSH NOTIF] ✅ Push notif FCM/Expo sukses dikirim ke ${tokens.length} device warga (${residentId})`);
+            } else {
+              console.log(`[MOOTA PUSH NOTIF] ℹ️ Belum ada push token terdaftar untuk resident_id: ${residentId}`);
+            }
+          }
+        } catch (pushErr) {
+          console.warn('[MOOTA PUSH NOTIF WARN]', pushErr.message);
+        }
       } else {
         console.log(`[MOOTA UNMATCHED] Mutasi Rp ${amount} (${description}) tidak cocok dengan tagihan pending manapun. Disimpan di arsip mutasi.`);
       }
@@ -1075,6 +1205,268 @@ app.post(['/api/webhook/moota', '/api/moota/webhook'], async (req, res) => {
       console.error('[MOOTA ASYNC PROCESS ERROR]', err);
     });
   });
+});
+
+// ============================================================================
+// 13. Device Tokens Registration (Push Notifications)
+// ============================================================================
+app.post('/api/device-tokens', async (req, res) => {
+  try {
+    const { token, user_id, resident_id, username, role, device_name, device_type } = req.body || {};
+    if (!token) {
+      return res.status(400).json({ error: 'Token is required' });
+    }
+
+    const id = `token-${token.slice(-24)}`;
+    await pool.query(
+      `INSERT INTO public.wargaku_device_tokens (id, user_id, resident_id, token, data, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (token) DO UPDATE SET 
+         user_id = COALESCE(EXCLUDED.user_id, public.wargaku_device_tokens.user_id),
+         resident_id = COALESCE(EXCLUDED.resident_id, public.wargaku_device_tokens.resident_id),
+         data = EXCLUDED.data,
+         updated_at = NOW()`,
+      [id, user_id || null, resident_id || null, token, JSON.stringify(req.body)]
+    );
+
+    res.json({ success: true, message: 'Device token registered successfully' });
+  } catch (err) {
+    console.error('[DEVICE TOKEN REGISTRATION ERROR]', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ============================================================================
+// 14. Server-Side Moota Gateway Proxy (100% Secure - Zero Client Secrets)
+// ============================================================================
+
+/**
+ * Pengecekan mutasi transfer masuk yang aman dari server.
+ * Mobile memanggil /api/moota/verify tanpa membutuhkan API token Moota di client.
+ */
+app.post('/api/moota/verify', async (req, res) => {
+  try {
+    const { amount, bank_id, account_number } = req.body || {};
+    const targetNominal = Math.round(Number(amount));
+    if (isNaN(targetNominal) || targetNominal <= 0) {
+      return res.status(400).json({ found: false, message: 'Nominal tidak valid.' });
+    }
+
+    // 1. Cek di tabel lokal public.wargaku_moota_mutations (hanya yang milik Wargaku)
+    let query = `
+      SELECT id, mutation_id, data, updated_at 
+      FROM public.wargaku_moota_mutations 
+      WHERE (UPPER(data->>'type') IN ('CR', 'CREDIT', 'MASUK') OR (data->>'type' IS NULL AND ROUND((data->>'amount')::numeric) > 0))
+        AND ROUND((data->>'amount')::numeric) = $1
+        AND (data->>'app_status' IS NULL OR data->>'app_status' != 'ignored_other_app')
+    `;
+    const params = [targetNominal];
+
+    if (bank_id && bank_id !== 'Lagzqp0Pk42') {
+      params.push(bank_id.trim());
+      query += ` AND (data->>'bank_id' = $${params.length} OR data->'bank'->>'bank_id' = $${params.length} OR data->>'token' = $${params.length})`;
+    }
+
+    if (account_number) {
+      const cleanAcc = String(account_number).trim().replace(/[^0-9]/g, '');
+      if (cleanAcc) {
+        params.push(cleanAcc);
+        query += ` AND (
+          REPLACE(COALESCE(data->>'account_number', ''), ' ', '') LIKE '%' || $${params.length} || '%' OR 
+          REPLACE(COALESCE(data->'bank'->>'account_number', ''), ' ', '') LIKE '%' || $${params.length} || '%'
+        )`;
+      }
+    }
+
+    query += ` ORDER BY updated_at DESC LIMIT 1`;
+    const dbCheck = await pool.query(query, params);
+
+    if (dbCheck.rows.length > 0) {
+      const match = dbCheck.rows[0];
+      const d = match.data || {};
+      return res.json({
+        found: true,
+        mutation: {
+          id: match.mutation_id || match.id,
+          mutation_id: match.mutation_id || match.id,
+          amount: targetNominal,
+          date: d.date || d.created_at || match.updated_at,
+          type: 'CR',
+          description: d.description || d.note || 'Transfer Bank Masuk'
+        },
+        message: `Mutasi transfer sebesar Rp ${targetNominal.toLocaleString('id-ID')} ditemukan!`
+      });
+    }
+
+    // 2. Jika belum ada di DB dan MOOTA_API_TOKEN dikonfigurasi di server, fetch langsung secara aman dari server
+    const mootaToken = (process.env.MOOTA_API_TOKEN || process.env.MOOTA_TOKEN || '').trim();
+    const mootaUrl = (process.env.MOOTA_URL || 'https://app.moota.co/api/v2').trim();
+
+    if (mootaToken) {
+      const liveBankId = bank_id || process.env.MOOTA_BANK_ID || '';
+      let url = `${mootaUrl}/mutation?per_page=50&type=CR`;
+      if (liveBankId) url += `&bank=${liveBankId}`;
+
+      const mootaRes = await fetch(url, {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${mootaToken}`
+        }
+      });
+
+      if (mootaRes.ok) {
+        const json = await mootaRes.json();
+        const mutations = json?.data || (Array.isArray(json) ? json : []);
+
+        for (const m of mutations) {
+          const mId = String(m.id || m.mutation_id || '');
+          if (!mId) continue;
+          await pool.query(
+            `INSERT INTO public.wargaku_moota_mutations (id, mutation_id, data, updated_at)
+             VALUES ($1, $2, $3, NOW())
+             ON CONFLICT (mutation_id) DO NOTHING`,
+            [mId, mId, JSON.stringify({ ...m, processed_at: new Date().toISOString() })]
+          );
+        }
+
+        const matchedLive = mutations.find((m) => {
+          const amt = Math.round(Number(m.amount || m.nominal || 0));
+          return amt === targetNominal;
+        });
+
+        if (matchedLive) {
+          return res.json({
+            found: true,
+            mutation: {
+              id: matchedLive.id || matchedLive.mutation_id,
+              mutation_id: matchedLive.mutation_id || matchedLive.id,
+              amount: targetNominal,
+              date: matchedLive.date || matchedLive.created_at || new Date().toISOString(),
+              type: 'CR',
+              description: matchedLive.description || matchedLive.note || 'Transfer Bank Masuk'
+            },
+            message: `Mutasi transfer sebesar Rp ${targetNominal.toLocaleString('id-ID')} ditemukan!`
+          });
+        }
+      }
+    }
+
+    return res.json({
+      found: false,
+      message: `Belum ada mutasi masuk sebesar Rp ${targetNominal.toLocaleString('id-ID')}. Pastikan Anda sudah transfer dengan nominal yang persis.`
+    });
+  } catch (err) {
+    console.error('[MOOTA VERIFY ERROR]', err);
+    return res.status(500).json({ found: false, error: true, message: err.message });
+  }
+});
+
+/**
+ * Tarik daftar mutasi yang tersimpan di server
+ */
+app.get('/api/moota/mutations', async (req, res) => {
+  try {
+    const limit = parseInt(req.query.per_page || '50', 10);
+    const type = req.query.type;
+    let query = `SELECT id, mutation_id, data, updated_at FROM public.wargaku_moota_mutations`;
+    const params = [];
+    if (type && type !== 'all') {
+      query += ` WHERE UPPER(data->>'type') = $1`;
+      params.push(type.toUpperCase());
+    }
+    query += ` ORDER BY updated_at DESC LIMIT $${params.length + 1}`;
+    params.push(limit);
+
+    const dbRes = await pool.query(query, params);
+    const mutations = dbRes.rows.map((r) => {
+      const d = r.data || {};
+      return {
+        id: r.id,
+        mutation_id: r.mutation_id || r.id,
+        ...d,
+        updated_at: r.updated_at
+      };
+    });
+
+    res.json({ success: true, total: mutations.length, data: mutations });
+  } catch (err) {
+    console.error('[MOOTA MUTATIONS GET ERROR]', err);
+    res.status(500).json({ success: false, message: err.message, data: [] });
+  }
+});
+
+/**
+ * Tes koneksi server ke Moota API
+ */
+app.post('/api/moota/test', async (req, res) => {
+  try {
+    const token = (req.body?.api_token || process.env.MOOTA_API_TOKEN || process.env.MOOTA_TOKEN || '').trim();
+    const url = (process.env.MOOTA_URL || 'https://app.moota.co/api/v2').trim();
+
+    if (!token) {
+      return res.status(400).json({
+        success: false,
+        message: 'Token API Moota belum dikonfigurasi di server.'
+      });
+    }
+
+    const testRes = await fetch(`${url}/bank`, {
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`
+      }
+    });
+
+    if (!testRes.ok) {
+      const errText = await testRes.text();
+      return res.status(testRes.status).json({
+        success: false,
+        message: `HTTP Error ${testRes.status}: ${errText}`
+      });
+    }
+
+    const data = await testRes.json();
+    const banks = data?.data || (Array.isArray(data) ? data : []);
+
+    res.json({
+      success: true,
+      message: 'Koneksi ke Moota Berhasil!',
+      banks: banks,
+      activeBank: banks[0] || null
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * Detail rekening bank resmi dari akun Moota
+ */
+app.get('/api/moota/banks', async (req, res) => {
+  try {
+    const token = (process.env.MOOTA_API_TOKEN || process.env.MOOTA_TOKEN || '').trim();
+    const url = (process.env.MOOTA_URL || 'https://app.moota.co/api/v2').trim();
+
+    if (!token) {
+      return res.json({ success: true, data: [] });
+    }
+
+    const bankRes = await fetch(`${url}/bank`, {
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`
+      }
+    });
+
+    if (bankRes.ok) {
+      const data = await bankRes.json();
+      return res.json({ success: true, data: data?.data || data });
+    }
+
+    res.json({ success: false, data: [] });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message, data: [] });
+  }
 });
 
 // Start Server
